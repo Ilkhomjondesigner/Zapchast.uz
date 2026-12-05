@@ -1,7 +1,8 @@
 """Railway / bitta servisda ishga tushirish: sayt (FastAPI) + Telegram bot bir joyda.
 
-Railway ildizdagi main.py ni o'zi taniydi, alohida start buyrug'i kerak emas.
-Lokal ishga tushirish:  python main.py
+Quyidagi buyruqlarning ikkalasi ham ishlaydi (Railway `uvicorn main:app` ni o'zi tanlaydi):
+    uvicorn main:app --host 0.0.0.0 --port $PORT
+    python main.py
 """
 import os
 import subprocess
@@ -22,6 +23,8 @@ if os.path.isdir("/data"):
     os.environ.setdefault("DB_PATH", "/data/zapchast.db")
     os.environ.setdefault("UPLOAD_DIR", "/data/uploads")
 
+from app.main import app  # noqa: E402  (muhit o'zgaruvchilari yuqorida o'rnatilgandan keyin import qilinadi)
+
 
 def run_bot():
     """Bot tushib qolsa, kutib qayta ishga tushiradi (sayt bundan mustaqil ishlayveradi)."""
@@ -33,10 +36,11 @@ def run_bot():
         time.sleep(delay)
 
 
+if os.getenv("BOT_TOKEN"):
+    threading.Thread(target=run_bot, daemon=True).start()
+else:
+    print("BOT_TOKEN yo'q: faqat sayt ishga tushdi, bot o'chiq")
+
 if __name__ == "__main__":
-    if os.getenv("BOT_TOKEN"):
-        threading.Thread(target=run_bot, daemon=True).start()
-    else:
-        print("BOT_TOKEN yo'q: faqat sayt ishga tushdi, bot o'chiq")
     import uvicorn
-    uvicorn.run("app.main:app", host="0.0.0.0", port=port, proxy_headers=True, forwarded_allow_ips="*")
+    uvicorn.run(app, host="0.0.0.0", port=port, proxy_headers=True, forwarded_allow_ips="*")
