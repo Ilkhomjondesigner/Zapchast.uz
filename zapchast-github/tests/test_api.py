@@ -1,0 +1,326 @@
+"""Backend testlari: python tests/test_api.py  (Telegramga ulanish shart emas)"""
+import os, sys, time, struct, zlib
+os.environ.update(BOT_TOKEN="123456:TEST-TOKEN", BOT_API_SECRET="s3cret", BOT_USERNAME="zapchast_test_bot",
+                  DB_PATH="/tmp/zapchast_test.db", UPLOAD_DIR="/tmp/zapchast_test_up", PUBLIC_URL="https://example.test", ADMIN_TELEGRAM_IDS="9001")
+for f in ("/tmp/zapchast_test.db",): 
+    if os.path.exists(f): os.remove(f)
+HERE = os.path.dirname(os.path.abspath(__file__)); sys.path.insert(0, os.path.dirname(HERE)); sys.path.insert(0, HERE)
+from fastapi.testclient import TestClient
+from app.main import app
+import app.main as m
+from tgsign import sign_init_data
+TOKEN = os.environ["BOT_TOKEN"]
+sent = []
+async def fake_send(chat_id, text): sent.append((chat_id, text))
+m.tg_send = fake_send   # haqiqiy Telegramga chiqmaymiz
+
+ok = fail = 0
+def check(name, cond, extra=""):
+    global ok, fail
+    if cond: ok += 1; print("  PASS", name)
+    else: fail += 1; print("  FAIL", name, extra)
+
+png = b"\x89PNG\r\n\x1a\n" + b"0" * 40
+def login(c, tid, first, username="", **kw):
+    u = {"id": tid, "first_name": first, "username": username}
+    r = c.post("/api/auth/telegram-webapp", json={"init_data": sign_init_data(TOKEN, u, **kw)})
+    return r
+
+with TestClient(app) as c:
+    print("== Mini App imzo tekshiruvi ==")
+    r = login(c, 111, "Ali", "ali_seller"); check("to'g'ri imzo -> 200", r.status_code == 200, r.text)
+    tok_a = r.json()["token"]; HA = {"Authorization": "Bearer " + tok_a}
+    check("foydalanuvchi ma'lumoti", r.json()["user"]["username"] == "ali_seller" and r.json()["user"]["name"] == "Ali")
+    good = sign_init_data(TOKEN, {"id": 5, "first_name": "X", "username": "x"})
+    check("o'zgartirilgan ma'lumot -> 401", c.post("/api/auth/telegram-webapp", json={"init_data": good.replace("X", "Y").replace("%22x%22", "%22hacker%22")}).status_code == 401)
+    check("boshqa token bilan imzo -> 401", c.post("/api/auth/telegram-webapp", json={"init_data": sign_init_data("999:OTHER", {"id": 5, "first_name": "X"})}).status_code == 401)
+    check("eskirgan (2 kun) -> 401", login(c, 5, "X", auth_date=int(time.time()) - 2 * 86400).status_code == 401)
+    check("hash yo'q -> 401", c.post("/api/auth/telegram-webapp", json={"init_data": "auth_date=1&user=%7B%7D&x=yyyyyyy"}).status_code == 401)
+    r2 = login(c, 111, "Ali Yangi", "ali_new"); check("qayta kirish bir xil akkaunt, profil yangilanadi", r2.json()["user"]["id"] == r.json()["user"]["id"] and r2.json()["user"]["username"] == "ali_new")
+    login(c, 111, "Ali", "ali_seller")
+
+    print("== Bot orqali kirish (nonce) ==")
+    n = c.post("/api/auth/nonce").json(); nonce = n["nonce"]
+    check("havola botga olib boradi", n["url"] == f"https://t.me/zapchast_test_bot?start=login_{nonce}")
+    check("hali kutilmoqda", c.get(f"/api/auth/nonce/{nonce}").json() == {"status": "pending"})
+    check("sirsiz tasdiq -> 403", c.post(f"/api/auth/nonce/{nonce}/confirm", json={"id": 222, "first_name": "Vali", "username": "vali_buyer"}).status_code == 403)
+    check("noto'g'ri sir -> 403", c.post(f"/api/auth/nonce/{nonce}/confirm", headers={"X-Bot-Secret": "bad"}, json={"id": 222, "first_name": "Vali"}).status_code == 403)
+    check("bot tasdiqlaydi", c.post(f"/api/auth/nonce/{nonce}/confirm", headers={"X-Bot-Secret": "s3cret"}, json={"id": 222, "first_name": "Vali", "username": "vali_buyer"}).status_code == 200)
+    check("ikkinchi tasdiq (ishlatilgan) -> 404", c.post(f"/api/auth/nonce/{nonce}/confirm", headers={"X-Bot-Secret": "s3cret"}, json={"id": 333, "first_name": "Hack"}).status_code == 404)
+    p = c.get(f"/api/auth/nonce/{nonce}").json(); check("sayt token oladi", p["status"] == "ok" and p["user"]["username"] == "vali_buyer")
+    tok_b = p["token"]; HB = {"Authorization": "Bearer " + tok_b}
+    check("nonce bir martalik", c.get(f"/api/auth/nonce/{nonce}").status_code == 404)
+    check("noma'lum nonce -> 404", c.get("/api/auth/nonce/nope").status_code == 404)
+    check("/api/me", c.get("/api/me", headers=HB).json()["username"] == "vali_buyer")
+    check("tokensiz /api/me -> 401", c.get("/api/me").status_code == 401)
+    check("eski telefon/parol endpointlari yo'q", c.post("/api/login", json={}).status_code in (404, 405) and c.post("/api/register", json={}).status_code in (404, 405))
+
+    print("== E'lon berish ==")
+    cats = c.get("/api/categories").json(); sub = cats[1]["children"][1]["id"]; velo = cats[0]["children"][1]["id"]
+    # username'siz foydalanuvchi
+    tok_n = login(c, 444, "NoName").json()["token"]
+    r = c.post("/api/listings", headers={"Authorization": "Bearer " + tok_n}, json={"title": "Tormoz kolodkasi", "price": 100, "city": "Toshkent", "category_id": sub})
+    check("username'siz e'lon berolmaydi (422)", r.status_code == 422 and "username" in r.json()["detail"])
+    check("tizimsiz e'lon berolmaydi (401)", c.post("/api/listings", json={"title": "Tormoz kolodkasi", "price": 100, "city": "Toshkent", "category_id": sub}).status_code == 401)
+    def mk(title, price, cond="used", cat=sub, H=HA):
+        return c.post("/api/listings", headers=H, json={"title": title, "price": price, "city": "Toshkent", "category_id": cat, "condition": cond}).json()["id"]
+    ids = {p: mk(f"Tormoz kolodkasi narx {p}", p) for p in (100000, 120000, 150000, 200000, 0)}
+    new_one = mk("Tormoz kolodkasi yangi", 90000, "new")
+    check("telefon maydoni endi yo'q (extra e'tiborga olinmaydi)", "phone" not in c.get(f"/api/listings/{ids[100000]}").json())
+    check("rasm yuklash (egasi)", c.post(f"/api/listings/{ids[100000]}/images", headers=HA, files={"file": ("a.png", png, "image/png")}).status_code == 201)
+    check("rasm yuklash (begona) -> 403", c.post(f"/api/listings/{ids[100000]}/images", headers=HB, files={"file": ("a.png", png, "image/png")}).status_code == 403)
+
+    print("== Narx solishtirish ==")
+    r = c.get("/api/listings", params={"category": "tormoz", "sort": "price_asc"}).json()
+    prices = [i["price"] for i in r["items"]]
+    check("arzon tartib, «kelishiladi» oxirda", prices == [90000, 100000, 120000, 150000, 200000, 0], prices)
+    check("statistika: narxsizlar hisobga olinmaydi", r["stats"] == {"count": 5, "min": 90000, "max": 200000, "median": 120000}, r["stats"])
+    r = c.get("/api/listings", params={"category": "tormoz", "condition": "used"}).json()
+    check("filtr statistikaga ta'sir qiladi", r["stats"]["count"] == 4 and r["stats"]["min"] == 100000)
+    check("narxsiz toifa -> stats None", c.get("/api/listings", params={"category": "salon"}).json()["stats"] is None)
+    d = c.get(f"/api/listings/{ids[120000]}").json()["market"]
+    check("bozor: boshqa e'lonlar (o'zi chiqarib tashlanadi), toifa+holat", d["count"] == 3 and d["enough"] and d["min"] == 100000 and d["max"] == 200000, d)
+    check("120 000 uchun arzonroq e'lonlar ulushi 67%", d["cheaper_than_pct"] == 67, d["cheaper_than_pct"])
+    check("«kelishiladi» e'londa taqqoslash yo'q", c.get(f"/api/listings/{ids[0]}").json()["market"]["enough"] is False)
+    check("yangi holat alohida solishtiriladi (yetarli emas)", c.get(f"/api/listings/{new_one}").json()["market"]["enough"] is False)
+
+    print("== Sotuvchi kontakti va leadlar ==")
+    d_anon = c.get(f"/api/listings/{ids[100000]}").json()
+    check("kirmagan: username yashirin", d_anon["seller"]["username"] is None and d_anon["contact_locked"])
+    d_b = c.get(f"/api/listings/{ids[100000]}", headers=HB).json()
+    check("kirgan: username ko'rinadi", d_b["seller"]["username"] == "ali_seller" and not d_b["contact_locked"])
+    check("tizimsiz yozish -> 401", c.post(f"/api/listings/{ids[100000]}/contact").status_code == 401)
+    check("o'z e'loniga yozolmaydi", c.post(f"/api/listings/{ids[100000]}/contact", headers=HA).status_code == 400)
+    sent.clear(); r = c.post(f"/api/listings/{ids[100000]}/contact", headers=HB)
+    check("yozish: username qaytadi", r.status_code == 200 and r.json() == {"username": "ali_seller", "new": True})
+    check("sotuvchiga botdan xabar ketdi", len(sent) == 1 and sent[0][0] == 111 and "vali_buyer" in sent[0][1] and "narx" in sent[0][1].lower(), sent)
+    r = c.post(f"/api/listings/{ids[100000]}/contact", headers=HB)
+    check("takroriy bosish: xabar qayta ketmaydi (spam yo'q)", r.json()["new"] is False and len(sent) == 1)
+    check("sotuvchi leadlar sonini ko'radi", c.get("/api/me/listings", headers=HA).json()[-1]["leads"] in (0, 1) and any(x["leads"] == 1 for x in c.get("/api/me/listings", headers=HA).json()))
+    check("begona e'lonni boshqarolmaydi", c.delete(f"/api/listings/{ids[100000]}", headers=HB).status_code == 403)
+    check("sotildi -> ro'yxatdan chiqadi", c.patch(f"/api/listings/{new_one}/status", headers=HA, json={"status": "sold"}).status_code == 200 and c.get("/api/listings", params={"q": "yangi"}).json()["total"] == 0)
+
+    print("== Moderatsiya ==")
+    adm_tok = login(c, 9001, "Admin", "admin_user").json()["token"]; HAD = {"Authorization": "Bearer " + adm_tok}
+    check("/api/me: is_admin", c.get("/api/me", headers=HAD).json()["is_admin"] is True and c.get("/api/me", headers=HB).json()["is_admin"] is False)
+    check("oddiy foydalanuvchi admin navbatiga kirolmaydi (403)", c.get("/api/admin/queue", headers=HB).status_code == 403)
+    check("tizimsiz admin navbati (401)", c.get("/api/admin/queue").status_code == 401)
+    target = mk("Qalbaki arzon Bosch kolodka", 5000)
+    def rep(H, reason="scam", note=""): return c.post(f"/api/listings/{target}/report", headers=H, json={"reason": reason, "note": note})
+    U = lambda t: {"Authorization": "Bearer " + t}
+    check("tizimsiz shikoyat (401)", c.post(f"/api/listings/{target}/report", json={"reason": "scam"}).status_code == 401)
+    check("noto'g'ri sabab (422)", rep(HB, "xxx").status_code == 422)
+    check("o'z e'loniga shikoyat (400)", rep(HA).status_code == 400)
+    sent.clear(); r = rep(HB, "fake_price", "Narx haqiqiy emas, yozsam 50 000 deydi")
+    check("1-shikoyat qabul, hali yashirilmaydi", r.status_code == 201 and r.json()["hidden"] is False)
+    check("moderatorga botdan xabar ketdi", any(x[0] == 9001 and "Qalbaki" in x[1] for x in sent), sent)
+    check("takroriy shikoyat (409)", rep(HB).status_code == 409)
+    toks = [login(c, 5000 + i, f"U{i}", f"user{i}").json()["token"] for i in range(3)]
+    r2 = rep(U(toks[0]), "scam")
+    check("2-shikoyat: e'lon hali ko'rinadi", r2.json()["hidden"] is False and c.get(f"/api/listings/{target}").status_code == 200)
+    check("Vali sevimliga qo'shadi", c.put(f"/api/favorites/{target}", headers=HB).status_code == 200 and len(c.get("/api/me/favorites", headers=HB).json()) >= 1)
+    sent.clear(); r3 = rep(U(toks[1]), "scam")
+    check("3-shikoyat: avtomatik yashirildi", r3.json()["hidden"] is True)
+    check("sotuvchiga ogohlantirish ketdi", any(x[0] == 111 and "yashirildi" in x[1] for x in sent), sent)
+    check("qidiruvda ko'rinmaydi", c.get("/api/listings", params={"q": "Qalbaki"}).json()["total"] == 0)
+    check("narx statistikasiga kirmaydi", c.get("/api/listings", params={"category": "tormoz"}).json()["stats"]["min"] != 5000)
+    check("sevimlilardan yashirildi", all(x["id"] != target for x in c.get("/api/me/favorites", headers=HB).json()))
+    check("begonaga 404", c.get(f"/api/listings/{target}").status_code == 404)
+    check("egasiga ko'rinadi (hidden)", c.get(f"/api/listings/{target}", headers=HA).json()["status"] == "hidden")
+    check("moderatorga ko'rinadi", c.get(f"/api/listings/{target}", headers=HAD).status_code == 200)
+    check("yashirilganga yozib bo'lmaydi", c.post(f"/api/listings/{target}/contact", headers=HB).status_code == 404)
+    check("yashirilganga shikoyat (404)", rep(U(toks[2])).status_code == 404)
+    check("egasi qayta faollashtirolmaydi (403)", c.patch(f"/api/listings/{target}/status", headers=HA, json={"status": "active"}).status_code == 403)
+    q = c.get("/api/admin/queue", headers=HAD).json(); item = next(x for x in q["open"] if x["id"] == target)
+    check("navbat: 3 shikoyat, sabab, izoh, sotuvchi", item["n"] == 3 and {x["reason"] for x in item["reports"]} == {"fake_price", "scam"}
+          and any("50 000" in x["note"] for x in item["reports"]) and item["seller_username"] == "ali_seller", item)
+    check("sabab nomi o'zbekcha", any(x["reason_label"].startswith("Narx haqiqiy emas") for x in item["reports"]))
+    check("oddiy foydalanuvchi moderatsiya qilolmaydi (403)", c.post(f"/api/admin/listings/{target}/moderate", headers=HB, json={"action": "ok"}).status_code == 403)
+    sent.clear(); r = c.post(f"/api/admin/listings/{target}/moderate", headers=HAD, json={"action": "ok"})
+    check("moderator: muammo yo'q -> e'lon qaytadi", r.status_code == 200 and c.get(f"/api/listings/{target}").status_code == 200)
+    check("sotuvchiga qaytgani haqida xabar", any(x[0] == 111 and "qayta" in x[1] for x in sent), sent)
+    check("navbat bo'shadi", all(x["id"] != target for x in c.get("/api/admin/queue", headers=HAD).json()["open"]))
+    check("moderator: yashirish", c.post(f"/api/admin/listings/{target}/moderate", headers=HAD, json={"action": "hide"}).status_code == 200 and c.get(f"/api/listings/{target}").status_code == 404)
+    check("«yashirilganlar» ro'yxatida", any(x["id"] == target for x in c.get("/api/admin/queue", headers=HAD).json()["hidden"]))
+    c.post(f"/api/admin/listings/{target}/moderate", headers=HAD, json={"action": "ok"})
+    check("yashirilganni «muammo yo'q» qaytaradi", c.get(f"/api/listings/{target}").status_code == 200)
+
+    print("== Bloklash ==")
+    bad = login(c, 7001, "Bad", "bad_seller").json()["token"]; HBAD = U(bad)
+    b1 = mk("Soxta detal bir", 1000, H=HBAD); b2 = mk("Soxta detal ikki", 2000, H=HBAD)
+    rep2 = lambda lid, H: c.post(f"/api/listings/{lid}/report", headers=H, json={"reason": "scam"})
+    rep2(b1, HB)
+    check("moderatorni bloklab bo'lmaydi (400)", (lambda l: c.post(f"/api/admin/listings/{l}/moderate", headers=HAD, json={"action": "ban"}).status_code)(mk("Admin e'loni sinov", 1000, H=HAD)) == 400)
+    check("oddiy foydalanuvchi bloklay olmaydi (403)", c.post(f"/api/admin/listings/{b1}/moderate", headers=HB, json={"action": "ban"}).status_code == 403)
+    check("sotuvchini bloklash", c.post(f"/api/admin/listings/{b1}/moderate", headers=HAD, json={"action": "ban"}).status_code == 200)
+    check("barcha e'lonlari yashirildi", c.get("/api/listings", params={"q": "Soxta detal"}).json()["total"] == 0 and c.get(f"/api/listings/{b2}").status_code == 404)
+    check("eski sessiya ishlamaydi", c.get("/api/me", headers=HBAD).status_code == 401)
+    check("Mini App orqali qayta kirolmaydi (403)", login(c, 7001, "Bad", "bad_seller").status_code == 403)
+    n2 = c.post("/api/auth/nonce").json()["nonce"]; c.post(f"/api/auth/nonce/{n2}/confirm", headers={"X-Bot-Secret": "s3cret"}, json={"id": 7001, "first_name": "Bad", "username": "bad_seller"})
+    check("bot orqali ham kirolmaydi (403)", c.get(f"/api/auth/nonce/{n2}").status_code == 403)
+
+    print("== Shikoyat limiti ==")
+    spam = login(c, 8001, "Spam", "spam_user").json()["token"]; HSP = U(spam)
+    many = [mk(f"Limit sinovi {i:02d}", 1000 + i) for i in range(21)]
+    codes = [c.post(f"/api/listings/{x}/report", headers=HSP, json={"reason": "other"}).status_code for x in many]
+    check("kuniga 20 tagacha, 21-chisi 429", codes[:20] == [201] * 20 and codes[20] == 429, codes)
+
+    print("== Blokdan chiqarish ==")
+    q = c.get("/api/admin/queue", headers=HAD).json()
+    bn = q["banned"]; check("bloklanganlar ro'yxatida bor", len(bn) >= 1 and all("hidden_n" in b for b in bn), bn)
+    uid = bn[0]["id"]
+    check("oddiy foydalanuvchi blokdan chiqara olmaydi (403)", c.post(f"/api/admin/users/{uid}/unban", headers=HB).status_code == 403)
+    check("tizimsiz (401)", c.post(f"/api/admin/users/{uid}/unban").status_code == 401)
+    sent.clear(); r = c.post(f"/api/admin/users/{uid}/unban", headers=HAD)
+    check("admin blokdan chiqaradi + xabar", r.status_code == 200 and any("qayta tiklandi" in x[1] for x in sent), sent)
+    check("qayta chiqarish -> 409", c.post(f"/api/admin/users/{uid}/unban", headers=HAD).status_code == 409)
+    check("noma'lum foydalanuvchi -> 404", c.post("/api/admin/users/99999/unban", headers=HAD).status_code == 404)
+    check("ro'yxatdan chiqdi", all(b["id"] != uid for b in c.get("/api/admin/queue", headers=HAD).json()["banned"]))
+
+    print("== Muddat (expiry) ==")
+    import asyncio
+    acc = cats[0]["children"][2]["id"]
+    def backdate(lid, days):
+        with m.get_conn() as cx: cx.execute("UPDATE listings SET refreshed_at=datetime('now', ?) WHERE id=?", (f"-{days} days", lid))
+    def status_of(lid):
+        with m.get_conn() as cx: return cx.execute("SELECT status FROM listings WHERE id=?", (lid,)).fetchone()[0]
+    e_fresh, e_warn, e_old, e_sold = (mk(f"Muddat sinovi {n}", 50000 + i, "used", acc) for i, n in enumerate(("yangi", "eslatma", "eski", "sotilgan")))
+    d = c.get(f"/api/listings/{e_fresh}", headers=HA).json()
+    check("yangi e'lon: 30 kun qoldi", d["days_left"] == 30, d.get("days_left"))
+    backdate(e_warn, 28); backdate(e_old, 31); backdate(e_sold, 40)
+    c.patch(f"/api/listings/{e_sold}/status", headers=HA, json={"status": "sold"})
+    sent.clear(); asyncio.run(m.sweep_and_notify(True))
+    check("28 kunlik: hali faol, eslatma ketdi", status_of(e_warn) == "active" and any(x[0] == 111 and "Muddat sinovi eslatma" in x[1] and "3 kun" in x[1] for x in sent), sent)
+    check("31 kunlik: expired + xabar", status_of(e_old) == "expired" and any("Muddat sinovi eski" in x[1] and "tugadi" in x[1] for x in sent))
+    check("sotilgan e'lon expired bo'lmaydi", status_of(e_sold) == "sold")
+    check("yangi e'longa xabar yo'q", not any("Muddat sinovi yangi" in x[1] for x in sent))
+    sent.clear(); asyncio.run(m.sweep_and_notify(True))
+    check("eslatma ikkinchi marta yuborilmaydi", not any("eslatma" in x[1] for x in sent), sent)
+    names = [i["title"] for i in c.get("/api/listings", params={"category": "velo-aksessuar"}).json()["items"]]
+    check("expired qidiruvda ko'rinmaydi", "Muddat sinovi eski" not in names and "Muddat sinovi eslatma" in names, names)
+    check("begona expired e'lonni ko'rolmaydi (404)", c.get(f"/api/listings/{e_old}", headers=HB).status_code == 404 and c.get(f"/api/listings/{e_old}").status_code == 404)
+    check("egasi expired e'lonni ko'radi", c.get(f"/api/listings/{e_old}", headers=HA).json()["days_left"] == 0)
+    check("expired e'longa aloqa -> 404", c.post(f"/api/listings/{e_old}/contact", headers=HB, json={}).status_code == 404)
+    check("expired e'longa shikoyat -> 404", c.post(f"/api/listings/{e_old}/report", headers=HB, json={"reason": "other"}).status_code == 404)
+    c.put(f"/api/favorites/{e_warn}", headers=HB); c.put(f"/api/favorites/{e_old}", headers=HB)
+    favs = [i["id"] for i in c.get("/api/me/favorites", headers=HB).json()]
+    check("sevimlilarda expired yo'q", e_old not in favs and e_warn in favs, favs)
+    mine = {i["id"]: i for i in c.get("/api/me/listings", headers=HA).json()}
+    check("kabinetda expired + days_left", mine[e_old]["status"] == "expired" and mine[e_warn]["days_left"] == 2, (mine[e_old]["status"], mine[e_warn]["days_left"]))
+    check("expired'ni PATCH bilan faollashtirib bo'lmaydi (409)", c.patch(f"/api/listings/{e_old}/status", headers=HA, json={"status": "active"}).status_code == 409)
+    check("begona yangilolmaydi (403)", c.post(f"/api/listings/{e_old}/renew", headers=HB, json={}).status_code == 403)
+    check("tizimsiz yangilolmaydi (401)", c.post(f"/api/listings/{e_old}/renew", json={}).status_code == 401)
+    check("muddati ko'p qolgan e'lon yangilanmaydi (409)", c.post(f"/api/listings/{e_fresh}/renew", headers=HA, json={}).status_code == 409)
+    check("sotilgan yangilanmaydi (409)", c.post(f"/api/listings/{e_sold}/renew", headers=HA, json={}).status_code == 409)
+    check("manfiy narx -> 422", c.post(f"/api/listings/{e_old}/renew", headers=HA, json={"price": -5}).status_code == 422)
+    r = c.post(f"/api/listings/{e_old}/renew", headers=HA, json={"price": 45000})
+    d = c.get(f"/api/listings/{e_old}").json()
+    check("yangilash: faol, narx o'zgardi, 30 kun", r.status_code == 200 and d["status"] == "active" and d["price"] == 45000 and d["days_left"] == 30, (r.text, d.get("status")))
+    r = c.post(f"/api/listings/{e_warn}/renew", headers=HA, json={})
+    d = c.get(f"/api/listings/{e_warn}").json()
+    check("oynada (<=7 kun) narxsiz yangilash: narx saqlanadi", r.status_code == 200 and d["days_left"] == 30 and d["price"] == 50001, d)
+    sent.clear(); backdate(e_warn, 28); asyncio.run(m.sweep_and_notify(True))
+    check("yangilangach eslatma qayta ishlaydi", any("Muddat sinovi eslatma" in x[1] for x in sent), sent)
+    backdate(e_sold, 40); c.patch(f"/api/listings/{e_sold}/status", headers=HA, json={"status": "active"})
+    asyncio.run(m.sweep_and_notify(True))
+    check("sotildi->faol muddatni yangilaydi (darhol expired bo'lmaydi)", status_of(e_sold) == "active")
+    backdate(e_warn, 0); backdate(e_fresh, 5)
+    new_first = [i["id"] for i in c.get("/api/listings", params={"category": "velo-aksessuar"}).json()["items"]]
+    check("saralash: yangilanganlar tepada", new_first.index(e_fresh) > new_first.index(e_warn), new_first)
+
+    print("== Balans va TOP ==")
+    vel = cats[0]["children"][0]["id"]
+    sid = c.get("/api/me", headers=HA).json()["id"]
+    t1, t2, t3 = (mk(f"TOP sinovi {n}", 70000 + i, "used", vel) for i, n in enumerate(("birinchi", "ikkinchi", "uchinchi")))
+    cfg = c.get("/api/config").json()
+    check("config: TOP narxi va kunlar", cfg["top_price_per_day"] == 5000 and cfg["top_days"] == [3, 7], cfg)
+    check("boshlang'ich balans 0", c.get("/api/me", headers=HA).json()["balance"] == 0)
+    r = c.post(f"/api/listings/{t1}/top", headers=HA, json={"days": 3})
+    check("balans yetarli emas -> 402", r.status_code == 402, r.text)
+    check("TOP bo'lmadi", c.get(f"/api/listings/{t1}").json()["is_top"] == 0)
+    check("oddiy foydalanuvchi balans to'ldira olmaydi (403)", c.post(f"/api/admin/users/{sid}/topup", headers=HB, json={"amount": 1000}).status_code == 403)
+    check("0 yoki manfiy summa -> 422", c.post(f"/api/admin/users/{sid}/topup", headers=HAD, json={"amount": -5}).status_code == 422)
+    sent.clear(); r = c.post(f"/api/admin/users/{sid}/topup", headers=HAD, json={"amount": 40000, "note": "Click #123"})
+    check("admin balansni to'ldiradi + xabar", r.status_code == 200 and r.json()["balance"] == 40000 and any("to'ldirildi" in x[1] for x in sent), (r.text, sent))
+    check("admin foydalanuvchini topadi", any(u["id"] == sid for u in c.get("/api/admin/users", params={"q": "ali_"}, headers=HAD).json()))
+    check("foydalanuvchi qidiruvi faqat admin uchun", c.get("/api/admin/users", params={"q": "ali"}, headers=HB).status_code == 403)
+    for bad in (2, 8, 0):
+        check(f"{bad} kun -> 422", c.post(f"/api/listings/{t1}/top", headers=HA, json={"days": bad}).status_code == 422)
+    check("begona e'lonni TOPga chiqara olmaydi (403)", c.post(f"/api/listings/{t1}/top", headers=HB, json={"days": 3}).status_code == 403)
+    check("tizimsiz (401)", c.post(f"/api/listings/{t1}/top", json={"days": 3}).status_code == 401)
+    r = c.post(f"/api/listings/{t1}/top", headers=HA, json={"days": 7})
+    check("7 kunga TOP: 35000 yechildi", r.status_code == 200 and r.json()["cost"] == 35000 and r.json()["balance"] == 5000, r.text)
+    d = c.get(f"/api/listings/{t1}").json(); check("e'lon TOPda", d["is_top"] == 1 and d["top_until"])
+    check("qayta TOP -> 409", c.post(f"/api/listings/{t1}/top", headers=HA, json={"days": 3}).status_code == 409)
+    check("balans manfiyga tushmaydi (5000 < 15000)", c.post(f"/api/listings/{t2}/top", headers=HA, json={"days": 3}).status_code == 402 and c.get("/api/me", headers=HA).json()["balance"] == 5000)
+    tx = c.get("/api/me/transactions", headers=HA).json()
+    check("hisob tarixi: -35000 va +40000", [x["amount"] for x in tx][:2] == [-35000, 40000] and tx[0]["listing_id"] == t1, tx)
+    items = c.get("/api/listings", params={"category": "velosipedlar"}).json()["items"]
+    check("«yangi» tartibida TOP tepada (garchi eng eski bo'lsa ham)", items[0]["id"] == t1 and items[0]["is_top"] == 1 and all(i["is_top"] == 0 for i in items[1:]), [(i["id"], i["is_top"]) for i in items])
+    asc = [i["id"] for i in c.get("/api/listings", params={"category": "velosipedlar", "sort": "price_asc"}).json()["items"]]
+    check("arzon tartibida TOP qadalmaydi (narx tartibi halol)", asc == [t1, t2, t3])
+    rr = c.get("/api/listings", params={"category": "velosipedlar", "sort": "price_asc"}).json()
+    check("arzon tartibida alohida TOP qatori", [i["id"] for i in rr["top"]] == [t1] and rr["stats"]["count"] == 3)
+    check("«yangi» tartibida alohida qator yo'q (allaqachon tepada)", c.get("/api/listings", params={"category": "velosipedlar"}).json()["top"] == [])
+    check("2-sahifada TOP qatori yo'q", c.get("/api/listings", params={"category": "velosipedlar", "sort": "price_asc", "page": 2}).json()["top"] == [])
+    with m.get_conn() as cx: cx.execute("UPDATE listings SET top_until=datetime('now','-1 minute') WHERE id=?", (t1,))
+    items = c.get("/api/listings", params={"category": "velosipedlar"}).json()["items"]
+    check("TOP muddati o'tgach oddiy tartibga qaytadi", items[0]["id"] == t3 and all(i["is_top"] == 0 for i in items))
+    check("muddati o'tgan TOP qayta sotib olinadi", c.post(f"/api/listings/{t1}/top", headers=HA, json={"days": 3}).status_code == 402)  # 5000 < 15000
+    c.post(f"/api/admin/users/{sid}/topup", headers=HAD, json={"amount": 10000})
+    check("qayta TOP: 15000", c.post(f"/api/listings/{t1}/top", headers=HA, json={"days": 3}).status_code == 200 and c.get("/api/me", headers=HA).json()["balance"] == 0)
+    c.patch(f"/api/listings/{t1}/status", headers=HA, json={"status": "sold"})
+    check("sotilgan e'lon TOPda ko'rinmaydi", t1 not in [i["id"] for i in c.get("/api/listings", params={"category": "velosipedlar"}).json()["items"]])
+    check("sotilgan e'lonni TOPga chiqarib bo'lmaydi (409)", c.post(f"/api/listings/{t1}/top", headers=HA, json={"days": 3}).status_code == 409)
+    check("TOP narx statistikasiga ta'sir qilmaydi", c.get("/api/listings", params={"category": "velosipedlar"}).json()["stats"]["count"] == 2)
+
+    print("== Sayt nomi ==")
+    check("config: sayt nomi (standart)", c.get("/api/config").json()["site_name"] == "Zapchast.uz")
+    pg = c.get("/").text
+    check("bosh sahifa: sarlavha, logotip, footerda nom", "<title>Zapchast.uz:" in pg and "<b>Zapchast<span>.uz</span></b>" in pg and "{{" not in pg)
+    os.environ["SITE_NAME"] = "arzon<qism>.uz"; pg = c.get("/").text
+    check("SITE_NAME o'zgarsa hamma joyda almashadi va HTML'dan himoyalangan", "arzon&lt;qism&gt;.uz:" in pg and "Zapchast" not in pg and "<qism>" not in pg, pg[:400])
+    check("config yangi nomni beradi", c.get("/api/config").json()["site_name"] == "arzon<qism>.uz")
+    del os.environ["SITE_NAME"]
+
+    print("== Bot: balans ==")
+    BH = {"X-Bot-Secret": "s3cret"}
+    check("botsiz sirsiz -> 403", c.post("/api/bot/balance", json={"id": 111}).status_code == 403)
+    check("noto'g'ri sir -> 403", c.post("/api/bot/balance", headers={"X-Bot-Secret": "bad"}, json={"id": 111}).status_code == 403)
+    nb = c.post("/api/bot/balance", headers=BH, json={"id": 424242}).json()
+    check("ro'yxatdan o'tmagan: registered=false va foydalanuvchi yaratilmaydi", nb == {"registered": False} and c.post("/api/bot/balance", headers=BH, json={"id": 424242}).json() == nb)
+    bb = c.post("/api/bot/balance", headers=BH, json={"id": 111}).json()
+    check("balans, narx, amallar, TOP ro'yxati", bb["registered"] and bb["balance"] == 0 and bb["price_per_day"] == 5000 and bb["transactions"][0]["amount"] == -15000 and bb["top"] == [], bb)
+    c.post(f"/api/admin/users/{sid}/topup", headers=HAD, json={"amount": 15000}); c.post(f"/api/listings/{t3}/top", headers=HA, json={"days": 3})
+    bb = c.post("/api/bot/balance", headers=BH, json={"id": 111}).json()
+    check("TOPdagi e'lon botda ko'rinadi", [x["id"] for x in bb["top"]] == [t3] and bb["balance"] == 0, bb)
+    check("noto'g'ri id turi -> 422", c.post("/api/bot/balance", headers=BH, json={"id": "x"}).status_code == 422)
+
+    print("== Reyting ==")
+    check("yangi sotuvchida reyting yo'q", c.get(f"/api/sellers/{sid}").json()["rating_count"] == 0 and c.get(f"/api/sellers/{sid}").json()["rating_avg"] is None)
+    tok_r = login(c, 7001, "Rustam", "rustam_b").json()["token"]; HR = {"Authorization": "Bearer " + tok_r}
+    d = c.get(f"/api/listings/{t2}", headers=HR).json()
+    check("yozmagan xaridor baholay olmaydi", d["review"]["can"] is False)
+    check("yozmagan xaridor -> 403", c.post(f"/api/sellers/{sid}/review", headers=HR, json={"rating": 5}).status_code == 403)
+    check("tizimsiz -> 401", c.post(f"/api/sellers/{sid}/review", json={"rating": 5}).status_code == 401)
+    check("sotuvchi o'ziga baho qo'ya olmaydi", c.post(f"/api/sellers/{sid}/review", headers=HA, json={"rating": 5}).status_code == 400)
+    c.post(f"/api/listings/{t2}/contact", headers=HR)
+    check("yozgach baholay oladi", c.get(f"/api/listings/{t2}", headers=HR).json()["review"]["can"] is True)
+    for bad in (0, 6):
+        check(f"baho {bad} -> 422", c.post(f"/api/sellers/{sid}/review", headers=HR, json={"rating": bad}).status_code == 422)
+    check("baho + sharh", c.post(f"/api/sellers/{sid}/review", headers=HR, json={"rating": 5, "comment": "Tez va arzon"}).json()["rating_avg"] == 5.0)
+    r = c.post(f"/api/sellers/{sid}/review", headers=HB, json={"rating": 2, "comment": "Narxi kelishilmadi"})
+    check("Vali (avval yozgan) ham baholaydi: o'rtacha 3.5", r.status_code == 200 and r.json()["rating_avg"] == 3.5 and r.json()["rating_count"] == 2, r.text)
+    r = c.post(f"/api/sellers/{sid}/review", headers=HB, json={"rating": 4})
+    check("qayta baholash tahrirlaydi (ikki hisoblanmaydi)", r.json()["rating_count"] == 2 and r.json()["rating_avg"] == 4.5, r.text)
+    sp = c.get(f"/api/sellers/{sid}").json()
+    check("sotuvchi sahifasi: sharhlar va faol e'lonlar", len(sp["reviews"]) == 2 and sp["active_listings"] >= 1 and "buyer" in sp["reviews"][0])
+    check("detalda sotuvchi reytingi", c.get(f"/api/listings/{t2}").json()["seller"]["rating_avg"] == 4.5)
+    check("o'zining sharhi ko'rinadi", c.get(f"/api/listings/{t2}", headers=HR).json()["review"]["mine"]["rating"] == 5)
+    check("xaridor username'i sharhda oshkor emas", "username" not in sp["reviews"][0])
+    check("noma'lum sotuvchi -> 404", c.get("/api/sellers/99999").status_code == 404)
+
+    print("== Xavfsizlik ==")
+    check("LIKE belgisi % hamma narsani qaytarmaydi", c.get("/api/listings", params={"q": "%"}).json()["total"] == 0)
+    check("eskirgan sessiya rad etiladi", (lambda: (m.get_conn().execute("UPDATE sessions SET created_at='2000-01-01 00:00:00'").connection.commit(), c.get("/api/me", headers=HA).status_code)[1])() == 401)
+print(f"\n{ok} o'tdi, {fail} yiqildi"); sys.exit(1 if fail else 0)
