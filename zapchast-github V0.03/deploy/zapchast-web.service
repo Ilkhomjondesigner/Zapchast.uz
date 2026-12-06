@@ -1,0 +1,14 @@
+[Unit]
+Description=Zapchast.uz sayt va API
+After=network.target
+
+[Service]
+User=zapchast
+WorkingDirectory=/opt/zapchast
+EnvironmentFile=/opt/zapchast/.env
+ExecStart=/opt/zapchast/.venv/bin/uvicorn app.main:app --host 127.0.0.1 --port 8000 --proxy-headers
+Restart=always
+RestartSec=3
+
+[Install]
+WantedBy=multi-user.target

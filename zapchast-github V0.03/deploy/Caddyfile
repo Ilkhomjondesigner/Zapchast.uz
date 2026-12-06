@@ -1,0 +1,9 @@
+# /etc/caddy/Caddyfile  (sizning-domen.uz ni o'zingiznikiga almashtiring)
+# Caddy HTTPS sertifikatni o'zi oladi va yangilaydi.
+sizning-domen.uz {
+    encode gzip
+    request_body {
+        max_size 45MB          # 8 ta rasm × 5 MB
+    }
+    reverse_proxy 127.0.0.1:8000
+}

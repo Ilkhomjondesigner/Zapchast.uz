@@ -1,0 +1,36 @@
+<!DOCTYPE html>
+<html lang="uz">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="color-scheme" content="light dark">
+<meta name="theme-color" content="#ffffff" media="(prefers-color-scheme: light)">
+<meta name="theme-color" content="#151513" media="(prefers-color-scheme: dark)">
+<title>{{SITE}}: avtomobil, skuter, velosiped ehtiyot qismlari</title>
+<link rel="stylesheet" href="/static/style.css">
+</head>
+<body>
+<a class="skip" href="#app">Asosiy tarkibga o'tish</a>
+<header class="top">
+  <div class="wrap bar">
+    <a href="#/" class="logo" aria-label="{{SITE}}, bosh sahifa"><img src="/static/logo.png" width="145" height="36" alt="{{SITE}}"></a>
+    <nav id="nav" aria-label="Asosiy"></nav>
+  </div>
+  <div class="wrap">
+    <nav id="groups" class="groups" aria-label="Yo'nalishlar"></nav>
+    <div id="gpanel" class="gpanel" hidden></div>
+  </div>
+  <div class="wrap">
+    <form id="searchForm" class="search" role="search">
+      <svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><circle cx="11" cy="11" r="6.5"/><path d="M16 16l4.5 4.5"/></svg>
+      <input id="q" type="search" enterkeyhint="search" aria-label="Qidiruv" placeholder="Qidirish" autocomplete="off">
+      <button>Qidirish</button>
+    </form>
+  </div>
+</header>
+<main class="wrap" id="app" tabindex="-1"></main>
+<div id="toast" role="status" aria-live="polite"></div>
+<footer><div class="wrap"><b>{{SITE}}</b><br>Avtomobil, skuter, velosiped va ehtiyot qismlar. Egasidan egasiga.</div></footer>
+<script src="/static/app.js"></script>
+</body>
+</html>
