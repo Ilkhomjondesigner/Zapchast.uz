@@ -1,0 +1,31 @@
+<!DOCTYPE html>
+<html lang="uz">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="color-scheme" content="light dark">
+<meta name="theme-color" content="#ffffff" media="(prefers-color-scheme: light)">
+<meta name="theme-color" content="#151513" media="(prefers-color-scheme: dark)">
+<title>{{SITE}}: avtomobil, skuter, velosiped, asbob-uskunalar</title>
+<link rel="stylesheet" href="/static/style.css">
+</head>
+<body>
+<a class="skip" href="#app">Asosiy tarkibga o'tish</a>
+<div id="shell">
+  <header class="top">
+    <div class="bar">
+      <a href="#/new" class="ib" aria-label="E'lon berish"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg></a>
+      <a href="#/" class="logo" aria-label="{{SITE}}, bosh sahifa"><img src="/static/logo.png" width="150" height="27" alt="{{SITE}}"></a>
+      <a href="#/notifications" class="ib bell" id="bell" aria-label="Bildirishnomalar"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M6 9a6 6 0 0 1 12 0c0 5 2 6.500 2 6.500H4S6 14 6 9z"/><path d="M10 19a2 2 0 0 0 4 0"/></svg><span class="nbadge" id="nb" hidden></span></a>
+    </div>
+    <nav id="groups" class="groups" aria-label="Yo'nalishlar"></nav>
+    <div id="gpanel" class="gpanel" hidden></div>
+  </header>
+  <main id="app" tabindex="-1"></main>
+</div>
+<nav id="tabbar" class="tabbar" aria-label="Asosiy bo'limlar"></nav>
+<div id="toast" role="status" aria-live="polite"></div>
+<script src="/static/app.js"></script>
+<script src="/static/i18n.js"></script>
+</body>
+</html>
