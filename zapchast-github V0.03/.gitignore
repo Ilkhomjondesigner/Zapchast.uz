@@ -1,7 +1,0 @@
-.venv/
-__pycache__/
-.env
-data/*
-!data/.gitkeep
-uploads/*
-*.db
