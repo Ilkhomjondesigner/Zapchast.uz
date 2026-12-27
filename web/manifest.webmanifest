@@ -1,0 +1,18 @@
+{
+  "name": "ASVA: ehtiyot qismlar bozori",
+  "short_name": "ASVA",
+  "description": "Avto, skuter, velosiped va asbob ehtiyot qismlari e'lonlari. Sotuvchi bilan Telegramda gaplashing.",
+  "lang": "uz",
+  "id": "/",
+  "start_url": "/",
+  "scope": "/",
+  "display": "standalone",
+  "orientation": "portrait",
+  "background_color": "#ffe94a",
+  "theme_color": "#0f2a43",
+  "icons": [
+    { "src": "/static/icons/icon-192.png", "sizes": "192x192", "type": "image/png", "purpose": "any" },
+    { "src": "/static/icons/icon-512.png", "sizes": "512x512", "type": "image/png", "purpose": "any" },
+    { "src": "/static/icons/icon-maskable-512.png", "sizes": "512x512", "type": "image/png", "purpose": "maskable" }
+  ]
+}
