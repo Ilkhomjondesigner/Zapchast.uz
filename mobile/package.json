@@ -1,0 +1,21 @@
+{
+  "name": "asva-mobile",
+  "private": true,
+  "version": "1.0.0",
+  "description": "ASVA: Android va iOS qobig'i (Capacitor). Sayt ilova ichida ochiladi.",
+  "scripts": {
+    "prepare-config": "node scripts/prepare.js",
+    "assets": "capacitor-assets generate",
+    "sync": "cap sync"
+  },
+  "dependencies": {
+    "@capacitor/android": "^8.7.2",
+    "@capacitor/core": "^8.7.2",
+    "@capacitor/ios": "^8.7.2",
+    "@capacitor/splash-screen": "^8.0.0"
+  },
+  "devDependencies": {
+    "@capacitor/assets": "^3.0.5",
+    "@capacitor/cli": "^8.7.2"
+  }
+}
